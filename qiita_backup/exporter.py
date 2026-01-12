@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -35,6 +36,7 @@ def export_item(
     state: dict[str, Any],
     *,
     overwrite: bool = False,
+    max_item_seconds: float | None = None,
 ) -> dict[str, Any]:
     """
     1記事をエクスポートする（Markdown取得→画像DL→URL置換→保存→state更新）。
@@ -49,6 +51,9 @@ def export_item(
     Returns:
         更新後のstate。
     """
+    start_monotonic = time.monotonic()
+    if max_item_seconds is not None and max_item_seconds <= 0:
+        raise ExportError("max_item_seconds must be positive.")
     item_id = str(item_meta["id"])
     title = str(item_meta.get("title", ""))
     url = str(item_meta.get("url", ""))
@@ -83,10 +88,13 @@ def export_item(
         mark_item_status(state, item_id, title=title, url=url, exported=False, last_error=str(exc))
         raise ExportError(f"Failed to download markdown: {url}") from exc
 
+    _raise_if_item_timed_out(start_monotonic, max_item_seconds)
+
     image_urls = filter_http_urls(extract_image_urls(markdown))
     url_mapping: dict[str, str] = {}
     images_state: list[dict[str, Any]] = []
     for image_url in image_urls:
+        _raise_if_item_timed_out(start_monotonic, max_item_seconds)
         local_rel, local_abs = _decide_image_path(images_dir, image_url)
         try:
             _download_binary(image_url, local_abs)
@@ -94,6 +102,9 @@ def export_item(
             images_state.append(
                 {"source_url": image_url, "local_path": local_rel, "status": "downloaded"}
             )
+            _raise_if_item_timed_out(start_monotonic, max_item_seconds)
+        except ExportError:
+            raise
         except Exception as exc:  # noqa: BLE001
             images_state.append(
                 {"source_url": image_url, "local_path": local_rel, "status": f"failed: {exc}"}
@@ -166,4 +177,14 @@ def _guess_ext_from_url_or_default(url: str) -> str:
     if suffix in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
         return ".jpg" if suffix == ".jpeg" else suffix
     return ".bin"
+
+
+def _raise_if_item_timed_out(start_monotonic: float, max_seconds: float | None) -> None:
+    """
+    1記事処理の制限時間を超えていたらExportErrorを投げる。
+    """
+    if max_seconds is None:
+        return
+    if (time.monotonic() - start_monotonic) > max_seconds:
+        raise ExportError(f"Item export timed out (> {max_seconds} seconds).")
 

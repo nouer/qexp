@@ -59,7 +59,7 @@ qiita-backup nouernet --item-id 790e1b3b07ea9545e436 --out ./backups --resume
 実行後に **成功/失敗の集計** と、記事ごとの **ローカル保存先**（および画像の成否）が表示されます。
 
 #### 全件取得時の途中経過（進捗表示）
-複数記事を処理する場合、`[n/N] START/SKIP/OK/NG` の形式で **途中経過** を表示します。
+`[n/N] START/SKIP/OK/NG` の形式で **途中経過** を表示します。各行には **タイムスタンプ** が付きます。
 
 #### 全件取得なのに件数が少ない場合（`--resume` の罠）
 `--resume` は既存の `items.json`（記事一覧スナップショット）を使います。  
@@ -81,6 +81,12 @@ qiita-backup nouernet --out ./backups --resume --refresh-items
 - `--retry N`
 - `--sleep SEC`
 - `--log-level INFO|DEBUG`
+
+#### 長時間かかる記事の扱い（タイムアウト＋リトライ）
+1記事の処理が **180秒（3分）** を超えた場合、その記事を中断してリトライします（デフォルト）。
+
+- `--item-timeout-seconds`: 1記事あたりの制限秒（デフォルト: 180）
+- `--item-retries`: リトライ回数（デフォルト: 2、合計試行回数は 1 + retries）
 - `--overwrite`
 
 ---

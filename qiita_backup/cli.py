@@ -5,6 +5,8 @@ CLIエントリポイント。
 from __future__ import annotations
 
 import argparse
+import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +41,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=float, default=20.0, help="HTTPタイムアウト秒")
     parser.add_argument("--sleep", type=float, default=0.0, help="リクエスト間スリープ秒（レート抑制）")
     parser.add_argument("--overwrite", action="store_true", help="既存成果物を上書きする")
+    parser.add_argument(
+        "--item-timeout-seconds",
+        type=float,
+        default=180.0,
+        help="1記事の処理がこの秒数を超えたら中断しリトライする（デフォルト: 180秒）",
+    )
+    parser.add_argument(
+        "--item-retries",
+        type=int,
+        default=2,
+        help="1記事あたりのリトライ回数（デフォルト: 2）",
+    )
     return parser
 
 
@@ -95,6 +109,8 @@ def main(argv: list[str] | None = None) -> int:
         items=items,
         state=state,
         overwrite=bool(args.overwrite),
+        item_timeout_seconds=float(args.item_timeout_seconds),
+        item_retries=int(args.item_retries),
     )
 
     write_articles_index(paths.articles_md, user_id=user_id, items=items, state=state)
@@ -205,6 +221,8 @@ def _export_items(
     items: list[dict[str, Any]],
     state: dict[str, Any],
     overwrite: bool,
+    item_timeout_seconds: float,
+    item_retries: int,
 ) -> tuple[dict[str, Any], int]:
     """
     itemsの各要素を順にexportし、更新後のstateと失敗件数を返す。
@@ -219,28 +237,80 @@ def _export_items(
         item_state = state.get("items", {}).get(item_id, {})
         if bool(item_state.get("exported", False)):
             if total > 1:
-                print(f"[{idx}/{total}] SKIP: {title} ({item_id})（既にエクスポート済み）")
+                _log(f"[{idx}/{total}] SKIP: {title} ({item_id})（既にエクスポート済み）")
             continue
 
-        if total > 1:
-            print(f"[{idx}/{total}] START: {title} ({item_id})")
+        state, ok = _export_one_with_retry(
+            client=client,
+            user_root=user_root,
+            paths=paths,
+            item=item,
+            state=state,
+            overwrite=overwrite,
+            item_timeout_seconds=item_timeout_seconds,
+            item_retries=item_retries,
+            progress_prefix=f"[{idx}/{total}]",
+            show_progress=True,
+        )
+        if not ok:
+            failures += 1
+
+    return state, failures
+
+
+def _export_one_with_retry(
+    *,
+    client: QiitaClient,
+    user_root: Path,
+    paths: StatePaths,
+    item: dict[str, Any],
+    state: dict[str, Any],
+    overwrite: bool,
+    item_timeout_seconds: float,
+    item_retries: int,
+    progress_prefix: str,
+    show_progress: bool,
+) -> tuple[dict[str, Any], bool]:
+    item_id = str(item.get("id", ""))
+    title = str(item.get("title", "")) or item_id
+
+    if item_retries < 0:
+        raise ValueError("item_retries must be >= 0.")
+
+    max_attempts = 1 + item_retries
+    for attempt in range(1, max_attempts + 1):
+        if show_progress:
+            _log(f"{progress_prefix} START: {title} ({item_id})（試行 {attempt}/{max_attempts}）")
+
+        attempt_start = time.monotonic()
         try:
             state = export_item(
                 client,
                 user_root,
                 item,
                 state,
-                overwrite=overwrite,
+                overwrite=overwrite or (attempt > 1),
+                max_item_seconds=item_timeout_seconds,
             )
-            if total > 1:
-                print(f"[{idx}/{total}] OK: {title} ({item_id})")
+            elapsed = time.monotonic() - attempt_start
+            if show_progress:
+                _log(f"{progress_prefix} OK: {title} ({item_id})（{elapsed:.1f}s）")
+            return state, True
         except ExportError as exc:
-            failures += 1
-            print(f"失敗: {exc}")
-            if total > 1:
-                print(f"[{idx}/{total}] NG: {title} ({item_id})（失敗 {failures} 件目）")
+            elapsed = time.monotonic() - attempt_start
+            _log(f"失敗: {exc}")
+            if show_progress:
+                _log(f"{progress_prefix} NG: {title} ({item_id})（{elapsed:.1f}s）")
+
             # export_item内でstate更新済みの想定だが、念のため保存する
             atomic_write_json(paths.state_json, state)
+            if attempt < max_attempts:
+                if show_progress:
+                    _log(f"{progress_prefix} RETRY: {title} ({item_id})")
+                continue
+            return state, False
 
-    return state, failures
+def _log(message: str) -> None:
+    ts = datetime.now().isoformat(timespec="seconds")
+    print(f"{ts} {message}", flush=True)
 

@@ -1,9 +1,11 @@
 from pathlib import Path
 
 import responses
+import pytest
 
-from qiita_backup.cli import main
+from qiita_backup.cli import _export_one_with_retry, main
 from qiita_backup.exporter import _decide_image_path, _guess_ext_from_url_or_default, export_item
+from qiita_backup.state_store import StatePaths
 from qiita_backup.state_store import load_json
 
 
@@ -295,6 +297,81 @@ def test_cli_progress_for_multiple_items_ng(tmp_path: Path) -> None:
     assert code == 1
 
 
+def test_export_one_with_retry_retries_and_succeeds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # export_itemをモックして、1回失敗→2回目成功を再現する
+    from qiita_backup import cli as mod
+
+    calls = {"n": 0}
+
+    def fake_export_item(*_args: object, **_kwargs: object) -> dict[str, object]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise mod.ExportError("boom")
+        return {"items": {}}  # type: ignore[return-value]
+
+    monkeypatch.setattr(mod, "export_item", fake_export_item)
+    monkeypatch.setattr(mod, "atomic_write_json", lambda *_a, **_k: None)
+
+    state, ok = _export_one_with_retry(
+        client=object(),  # type: ignore[arg-type]
+        user_root=tmp_path,
+        paths=StatePaths(user_root_dir=tmp_path),
+        item={"id": "1", "title": "t1"},
+        state={"items": {}},
+        overwrite=False,
+        item_timeout_seconds=180.0,
+        item_retries=2,
+        progress_prefix="[1/2]",
+        show_progress=False,
+    )
+    assert ok is True
+    assert calls["n"] == 2
+
+
+def test_export_one_with_retry_retries_and_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from qiita_backup import cli as mod
+
+    def fake_export_item(*_args: object, **_kwargs: object) -> dict[str, object]:
+        raise mod.ExportError("boom")
+
+    monkeypatch.setattr(mod, "export_item", fake_export_item)
+    monkeypatch.setattr(mod, "atomic_write_json", lambda *_a, **_k: None)
+
+    _state, ok = _export_one_with_retry(
+        client=object(),  # type: ignore[arg-type]
+        user_root=tmp_path,
+        paths=StatePaths(user_root_dir=tmp_path),
+        item={"id": "1", "title": "t1"},
+        state={"items": {}},
+        overwrite=False,
+        item_timeout_seconds=180.0,
+        item_retries=1,
+        progress_prefix="[1/2]",
+        show_progress=False,
+    )
+    assert ok is False
+
+
+def test_export_one_with_retry_invalid_retries_raises(tmp_path: Path) -> None:
+    try:
+        _ = _export_one_with_retry(
+            client=object(),  # type: ignore[arg-type]
+            user_root=tmp_path,
+            paths=StatePaths(user_root_dir=tmp_path),
+            item={"id": "1"},
+            state={"items": {}},
+            overwrite=False,
+            item_timeout_seconds=180.0,
+            item_retries=-1,
+            progress_prefix="[1/1]",
+            show_progress=False,
+        )
+    except ValueError as exc:
+        assert "item_retries" in str(exc)
+    else:
+        raise AssertionError("Expected ValueError")
+
+
 @responses.activate
 def test_cli_resume_invalid_items_json_returns_2(tmp_path: Path) -> None:
     user_root = tmp_path / "nouernet"
@@ -379,4 +456,95 @@ def test_exporter_helpers_decide_path_and_guess_ext(tmp_path: Path) -> None:
     # ファイル名が無いURLでもハッシュで決まる
     rel3, _abs3 = _decide_image_path(images_dir, "https://example.com/")
     assert rel3.startswith("images/")
+
+
+def test_export_item_timeout_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from qiita_backup.qiita_client import QiitaClient
+
+    user_root = tmp_path / "nouernet"
+    user_root.mkdir(parents=True, exist_ok=True)
+    state: dict[str, object] = {"items": {}}
+
+    client = QiitaClient()
+
+    # 時間が進むようにmonotonicを偽装（2回目のチェックでタイムアウト）
+    times = iter([0.0, 1.0, 999.0])
+    monkeypatch.setattr("qiita_backup.exporter.time.monotonic", lambda: next(times))
+
+    # Markdownは取得できるが、その直後にタイムアウトさせる
+    def fake_download_markdown(_url: str) -> str:
+        return "![a](https://example.com/a.png)\n"
+
+    monkeypatch.setattr(client, "download_markdown", fake_download_markdown)
+
+    try:
+        _ = export_item(
+            client,
+            user_root,
+            {"id": "1", "title": "t", "url": "https://qiita.com/nouernet/items/1"},
+            state,  # type: ignore[arg-type]
+            overwrite=True,
+            max_item_seconds=2.0,
+        )
+    except Exception as exc:
+        assert "timed out" in str(exc)
+    else:
+        raise AssertionError("Expected timeout")
+
+
+def test_export_item_invalid_max_seconds_raises(tmp_path: Path) -> None:
+    from qiita_backup.qiita_client import QiitaClient
+
+    user_root = tmp_path / "nouernet"
+    user_root.mkdir(parents=True, exist_ok=True)
+    state: dict[str, object] = {"items": {}}
+
+    client = QiitaClient()
+    try:
+        _ = export_item(
+            client,
+            user_root,
+            {"id": "1", "title": "t", "url": "https://qiita.com/nouernet/items/1"},
+            state,  # type: ignore[arg-type]
+            overwrite=True,
+            max_item_seconds=0.0,
+        )
+    except Exception as exc:
+        assert "positive" in str(exc)
+    else:
+        raise AssertionError("Expected ValueError-like ExportError")
+
+
+def test_export_item_bubbles_exporterror_from_download(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """
+    画像DL中にExportErrorが発生した場合は、その記事を中断（リトライ対象）できるように例外を握りつぶさない。
+    """
+    from qiita_backup.qiita_client import QiitaClient
+    import qiita_backup.exporter as mod
+
+    user_root = tmp_path / "nouernet"
+    user_root.mkdir(parents=True, exist_ok=True)
+    state: dict[str, object] = {"items": {}}
+
+    client = QiitaClient()
+    monkeypatch.setattr(client, "download_markdown", lambda _u: "![a](https://example.com/a.png)\n")
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise mod.ExportError("boom")
+
+    monkeypatch.setattr(mod, "_download_binary", boom)
+
+    try:
+        _ = export_item(
+            client,
+            user_root,
+            {"id": "1", "title": "t", "url": "https://qiita.com/nouernet/items/1"},
+            state,  # type: ignore[arg-type]
+            overwrite=True,
+            max_item_seconds=180.0,
+        )
+    except Exception as exc:
+        assert "boom" in str(exc)
+    else:
+        raise AssertionError("Expected ExportError")
 
