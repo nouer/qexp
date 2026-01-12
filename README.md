@@ -55,6 +55,9 @@ qiita-backup nouernet --out ./backups --resume
 qiita-backup nouernet --item-id 790e1b3b07ea9545e436 --out ./backups --resume
 ```
 
+#### 実行結果の表示
+実行後に **成功/失敗の集計** と、記事ごとの **ローカル保存先**（および画像の成否）が表示されます。
+
 想定オプション（抜粋）:
 - `--out PATH`
 - `--resume / --no-resume`

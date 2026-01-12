@@ -12,6 +12,7 @@ from qiita_backup.errors import ExportError, QiitaApiError, StateError
 from qiita_backup.exporter import export_item
 from qiita_backup.index_writer import write_articles_index
 from qiita_backup.qiita_client import QiitaClient
+from qiita_backup.report import build_export_report, format_export_report
 from qiita_backup.state_store import StatePaths, atomic_write_json, ensure_initial_state, load_json
 
 
@@ -89,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     write_articles_index(paths.articles_md, user_id=user_id, items=items, state=state)
+    print(format_export_report(build_export_report(items=items, state=state)), end="")
     return 0 if failures == 0 else 1
 
 
