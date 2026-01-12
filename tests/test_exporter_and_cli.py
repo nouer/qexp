@@ -248,6 +248,54 @@ def test_cli_single_item_resume_invalid_items_json_returns_2(tmp_path: Path) -> 
 
 
 @responses.activate
+def test_cli_progress_for_multiple_items_skip_and_ok(tmp_path: Path) -> None:
+    # total>1 で SKIP と START/OK を踏む
+    user_root = tmp_path / "nouernet"
+    user_root.mkdir(parents=True, exist_ok=True)
+    (user_root / "items.json").write_text(
+        (
+            '[{"id":"1","title":"t1","url":"https://qiita.com/nouernet/items/1","created_at":"","updated_at":""},'
+            '{"id":"2","title":"t2","url":"https://qiita.com/nouernet/items/2","created_at":"","updated_at":""}]\n'
+        ),
+        encoding="utf-8",
+    )
+    (user_root / "state.json").write_text(
+        '{"version":1,"user_id":"nouernet","items":{"1":{"exported":true,"title":"t1","url":"u1","markdown_file":"1/article.md"}}}\n',
+        encoding="utf-8",
+    )
+
+    responses.get("https://qiita.com/nouernet/items/2.md", body="text\n", status=200)
+    code = main(["nouernet", "--out", str(tmp_path), "--resume", "--overwrite"])
+    assert code == 0
+
+
+@responses.activate
+def test_cli_progress_for_multiple_items_ng(tmp_path: Path) -> None:
+    # total>1 で START/NG を踏む
+    user_root = tmp_path / "nouernet"
+    user_root.mkdir(parents=True, exist_ok=True)
+    (user_root / "items.json").write_text(
+        (
+            '[{"id":"1","title":"t1","url":"https://qiita.com/nouernet/items/1","created_at":"","updated_at":""},'
+            '{"id":"2","title":"t2","url":"https://qiita.com/nouernet/items/2","created_at":"","updated_at":""}]\n'
+        ),
+        encoding="utf-8",
+    )
+    (user_root / "state.json").write_text('{"version":1,"user_id":"nouernet","items":{}}\n', encoding="utf-8")
+
+    # 1件目が失敗する（2件目はexportしないように既にexportedにしてSKIPさせる）
+    responses.get("https://qiita.com/nouernet/items/1.md", body="nope", status=404)
+    # 2件目はスキップにするため、stateを実行前に更新しておく
+    (user_root / "state.json").write_text(
+        '{"version":1,"user_id":"nouernet","items":{"2":{"exported":true,"title":"t2","url":"u2","markdown_file":"2/article.md"}}}\n',
+        encoding="utf-8",
+    )
+
+    code = main(["nouernet", "--out", str(tmp_path), "--resume", "--overwrite"])
+    assert code == 1
+
+
+@responses.activate
 def test_cli_resume_invalid_items_json_returns_2(tmp_path: Path) -> None:
     user_root = tmp_path / "nouernet"
     user_root.mkdir(parents=True, exist_ok=True)

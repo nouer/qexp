@@ -212,12 +212,18 @@ def _export_items(
     全件/単一のどちらもこの関数を再利用する。
     """
     failures = 0
-    for item in items:
+    total = len(items)
+    for idx, item in enumerate(items, start=1):
         item_id = str(item.get("id", ""))
+        title = str(item.get("title", "")) or item_id
         item_state = state.get("items", {}).get(item_id, {})
         if bool(item_state.get("exported", False)):
+            if total > 1:
+                print(f"[{idx}/{total}] SKIP: {title} ({item_id})（既にエクスポート済み）")
             continue
 
+        if total > 1:
+            print(f"[{idx}/{total}] START: {title} ({item_id})")
         try:
             state = export_item(
                 client,
@@ -226,9 +232,13 @@ def _export_items(
                 state,
                 overwrite=overwrite,
             )
+            if total > 1:
+                print(f"[{idx}/{total}] OK: {title} ({item_id})")
         except ExportError as exc:
             failures += 1
             print(f"失敗: {exc}")
+            if total > 1:
+                print(f"[{idx}/{total}] NG: {title} ({item_id})（失敗 {failures} 件目）")
             # export_item内でstate更新済みの想定だが、念のため保存する
             atomic_write_json(paths.state_json, state)
 
