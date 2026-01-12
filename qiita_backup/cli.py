@@ -113,17 +113,46 @@ def main(argv: list[str] | None = None) -> int:
         print(f"致命的エラー: {exc}")
         return 2
 
-    # verify/fix モード（fixの場合は最小のstate修復→未完了のみエクスポート）
-    if bool(args.verify) or bool(args.fix):
-        # まず、ローカルにMarkdownがあるのに exported=false の不整合をネットワーク無しで直す
-        if bool(args.fix):
-            state = fix_state_for_existing_markdown(user_root=user_root, items=items, state=state)
-
+    # verify/fix モード
+    if bool(args.verify):
         rows = verify_items(user_root=user_root, items=items, state=state)
         print(format_verify_report(rows), end="")
-        if not bool(args.fix):
-            # verifyのみ: 要対応があれば終了コード1
-            return 0 if all(not r.needs_fix for r in rows) else 1
+        return 0 if all(not r.needs_fix for r in rows) else 1
+
+    if bool(args.fix):
+        # fix前の状態を表示
+        rows_before = verify_items(user_root=user_root, items=items, state=state)
+        print(format_verify_report(rows_before), end="")
+
+        # まず、ローカルにMarkdownがあるのに exported=false の不整合をネットワーク無しで直す
+        state = fix_state_for_existing_markdown(user_root=user_root, items=items, state=state)
+
+        # fix後、実際に再実行が必要なものだけを抽出する
+        rows_after_state_fix = verify_items(user_root=user_root, items=items, state=state)
+        needs_export_ids = {
+            r.item_id
+            for r in rows_after_state_fix
+            if r.needs_fix and (not (r.exported and r.markdown_exists))
+        }
+        items_to_export = [it for it in items if str(it.get("id", "")) in needs_export_ids]
+
+        # ネットワーク再取得が必要なものだけ再実行（既存ディレクトリがあっても作り直せるようoverwrite）
+        state, failures = _export_items(
+            client=client,
+            user_root=user_root,
+            paths=paths,
+            items=items_to_export,
+            state=state,
+            overwrite=True,
+            item_timeout_seconds=float(args.item_timeout_seconds),
+            item_retries=int(args.item_retries),
+        )
+
+        # 最後にインデックスを生成し、verify結果を再表示
+        write_articles_index(paths.articles_md, user_id=user_id, items=items, state=state)
+        rows_final = verify_items(user_root=user_root, items=items, state=state)
+        print(format_verify_report(rows_final), end="")
+        return 0 if failures == 0 and all(not r.needs_fix for r in rows_final) else 1
 
     state, failures = _export_items(
         client=client,

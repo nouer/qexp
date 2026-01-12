@@ -89,6 +89,15 @@ qiita-backup nouernet --out ./backups --resume --refresh-items
 - `--item-retries`: リトライ回数（デフォルト: 2、合計試行回数は 1 + retries）
 - `--overwrite`
 
+#### verify / fix（未エクスポートの確認と修復）
+- `--verify`: 未エクスポートや不整合（stateとファイルのズレ）を一覧表示します
+- `--fix`: 失敗/欠損している記事だけ再実行し、最後に再度verifyして結果を表示します
+
+```bash
+qiita-backup nouernet --out ./backups --resume --verify
+qiita-backup nouernet --out ./backups --resume --fix
+```
+
 ---
 
 ### 開発（予定）

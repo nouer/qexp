@@ -315,9 +315,12 @@ def test_cli_verify_and_fix(tmp_path: Path) -> None:
     code_verify = main(["nouernet", "--out", str(tmp_path), "--resume", "--verify"])
     assert code_verify == 1
 
-    # fix: stateを修正して完了（ネットワーク無し）
+    # fix: stateを修正して完了（ネットワーク無し）。fix後verifyも走る。
     code_fix = main(["nouernet", "--out", str(tmp_path), "--resume", "--fix"])
     assert code_fix == 0
+
+    code_verify2 = main(["nouernet", "--out", str(tmp_path), "--resume", "--verify"])
+    assert code_verify2 == 0
 
 
 def test_export_one_with_retry_retries_and_succeeds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
