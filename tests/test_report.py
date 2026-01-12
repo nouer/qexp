@@ -17,10 +17,12 @@ def test_report_formats_ok_and_ng() -> None:
         }
     }
     rows = build_export_report(items=items, state=state)
-    out = format_export_report(rows)
+    out = format_export_report(rows, items_source="APIから取得", hint="h")
     assert "### エクスポート結果" in out
+    assert "一覧ソース: APIから取得" in out
     assert "成功: 1 件" in out
     assert "失敗: 1 件" in out
+    assert "ヒント: h" in out
     assert "[OK] t1 (1)" in out
     assert "ローカルMarkdown: 1/article.md" in out
     assert "画像: 1/2（失敗 1）" in out

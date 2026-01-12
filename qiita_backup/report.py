@@ -76,7 +76,12 @@ def build_export_report(items: list[dict[str, Any]], state: dict[str, Any]) -> l
     return rows
 
 
-def format_export_report(rows: list[ExportReportRow]) -> str:
+def format_export_report(
+    rows: list[ExportReportRow],
+    *,
+    items_source: str = "",
+    hint: str = "",
+) -> str:
     """
     レポート行を人間向けテキストとして整形する。
     """
@@ -84,9 +89,13 @@ def format_export_report(rows: list[ExportReportRow]) -> str:
     ng = len(rows) - ok
     lines: list[str] = []
     lines.append("### エクスポート結果")
+    if items_source:
+        lines.append(f"- 一覧ソース: {items_source}")
     lines.append(f"- 対象: {len(rows)} 件")
     lines.append(f"- 成功: {ok} 件")
     lines.append(f"- 失敗: {ng} 件")
+    if hint:
+        lines.append(f"- ヒント: {hint}")
     lines.append("")
 
     for r in rows:

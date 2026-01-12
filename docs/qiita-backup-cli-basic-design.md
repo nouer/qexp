@@ -164,6 +164,7 @@ API制限や仕様差異がある場合に備え、実装は取得方式を差�
 - `--out PATH`
 - `--resume / --no-resume`
 - `--item-id <item_id>`
+- `--refresh-items`（`--resume` 時でも記事一覧を再取得して `items.json` を更新）
 - `--per-page N`
 - `--timeout SEC`
 - `--retry N`

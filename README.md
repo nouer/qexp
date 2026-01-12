@@ -58,10 +58,21 @@ qiita-backup nouernet --item-id 790e1b3b07ea9545e436 --out ./backups --resume
 #### 実行結果の表示
 実行後に **成功/失敗の集計** と、記事ごとの **ローカル保存先**（および画像の成否）が表示されます。
 
+#### 全件取得なのに件数が少ない場合（`--resume` の罠）
+`--resume` は既存の `items.json`（記事一覧スナップショット）を使います。  
+以前に単一記事モードで `items.json` が1件になっていると、全件実行でも1件だけになります。
+
+その場合は **`--refresh-items`** を付けて記事一覧だけ再取得してください（`state.json` は保持されます）。
+
+```bash
+qiita-backup nouernet --out ./backups --resume --refresh-items
+```
+
 想定オプション（抜粋）:
 - `--out PATH`
 - `--resume / --no-resume`
 - `--item-id <item_id>`
+- `--refresh-items`
 - `--per-page N`
 - `--timeout SEC`
 - `--retry N`

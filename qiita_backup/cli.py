@@ -30,6 +30,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out", default=".", help="出力先ディレクトリ（デフォルト: カレント）")
     parser.add_argument("--resume", action="store_true", help="途中状態から再開する")
     parser.add_argument("--no-resume", action="store_true", help="再開せず新規に開始する")
+    parser.add_argument(
+        "--refresh-items",
+        action="store_true",
+        help="--resume時でも記事一覧（items.json）を再取得して更新する",
+    )
     parser.add_argument("--per-page", type=int, default=100, help="APIの1ページ取得件数")
     parser.add_argument("--timeout", type=float, default=20.0, help="HTTPタイムアウト秒")
     parser.add_argument("--sleep", type=float, default=0.0, help="リクエスト間スリープ秒（レート抑制）")
@@ -59,6 +64,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         item_id = str(args.item_id) if args.item_id else None
+        refresh_items = bool(args.refresh_items)
         if item_id:
             items = _load_or_fetch_single_item(
                 client,
@@ -66,6 +72,7 @@ def main(argv: list[str] | None = None) -> int:
                 user_id=user_id,
                 item_id=item_id,
                 resume=resume,
+                refresh_items=refresh_items,
             )
         else:
             items = _load_or_fetch_items(
@@ -74,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
                 user_id,
                 per_page=int(args.per_page),
                 resume=resume,
+                refresh_items=refresh_items,
             )
         state = _load_or_init_state(paths, user_id, resume=resume)
     except (QiitaApiError, StateError, ValueError) as exc:
@@ -90,7 +98,20 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     write_articles_index(paths.articles_md, user_id=user_id, items=items, state=state)
-    print(format_export_report(build_export_report(items=items, state=state)), end="")
+    items_source = "APIから取得"
+    if resume and paths.items_json.exists() and not refresh_items:
+        items_source = "既存の items.json を使用（--resume）"
+    if item_id:
+        items_source = "item_idで取得"
+        if resume and paths.items_json.exists() and not refresh_items:
+            items_source = "既存の items.json を使用（--resume）"
+
+    hint = ""
+    if resume and (not refresh_items) and (not item_id):
+        hint = "全件取得したいのに件数が少ない場合は、--refresh-items を付けて再取得してください。"
+
+    rows = build_export_report(items=items, state=state)
+    print(format_export_report(rows, items_source=items_source, hint=hint), end="")
     return 0 if failures == 0 else 1
 
 
@@ -101,8 +122,9 @@ def _load_or_fetch_items(
     *,
     per_page: int,
     resume: bool,
+    refresh_items: bool,
 ) -> list[dict[str, Any]]:
-    if resume and paths.items_json.exists():
+    if resume and paths.items_json.exists() and not refresh_items:
         raw = load_json(paths.items_json)
         if not isinstance(raw, list):
             raise StateError("items.json must be a list.")
@@ -144,13 +166,14 @@ def _load_or_fetch_single_item(
     user_id: str,
     item_id: str,
     resume: bool,
+    refresh_items: bool,
 ) -> list[dict[str, Any]]:
     """
     単一記事モード向け: item_idでメタ情報を取得し、items.jsonをその1件で作成する。
 
     resume時にitems.jsonが存在する場合は、それを優先する（同じitem_idであることは呼び出し元で担保する）。
     """
-    if resume and paths.items_json.exists():
+    if resume and paths.items_json.exists() and not refresh_items:
         raw = load_json(paths.items_json)
         if not isinstance(raw, list):
             raise StateError("items.json must be a list.")

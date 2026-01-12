@@ -84,6 +84,46 @@ def test_cli_resume_uses_existing_items_json(tmp_path: Path) -> None:
 
 
 @responses.activate
+def test_cli_resume_refresh_items_fetches_from_api(tmp_path: Path) -> None:
+    # 既存items.jsonが1件でも、--refresh-itemsでAPI再取得される
+    user_root = tmp_path / "nouernet"
+    user_root.mkdir(parents=True, exist_ok=True)
+    (user_root / "items.json").write_text(
+        '[{"id":"1","title":"old","url":"https://qiita.com/nouernet/items/1","created_at":"","updated_at":""}]\n',
+        encoding="utf-8",
+    )
+    (user_root / "state.json").write_text('{"version":1,"user_id":"nouernet","items":{}}\n', encoding="utf-8")
+
+    responses.get(
+        "https://qiita.com/api/v2/users/nouernet/items",
+        json=[
+            {
+                "id": "2",
+                "title": "new",
+                "url": "https://qiita.com/nouernet/items/2",
+                "body": "",
+                "created_at": "c",
+                "updated_at": "u",
+            }
+        ],
+        match=[responses.matchers.query_param_matcher({"page": "1", "per_page": "100"})],
+        status=200,
+    )
+    responses.get(
+        "https://qiita.com/api/v2/users/nouernet/items",
+        json=[],
+        match=[responses.matchers.query_param_matcher({"page": "2", "per_page": "100"})],
+        status=200,
+    )
+    responses.get("https://qiita.com/nouernet/items/2.md", body="text\n", status=200)
+
+    code = main(["nouernet", "--out", str(tmp_path), "--resume", "--refresh-items", "--overwrite"])
+    assert code == 0
+    items = load_json(user_root / "items.json")
+    assert isinstance(items, list) and items[0]["id"] == "2"
+
+
+@responses.activate
 def test_cli_fatal_error_returns_2(tmp_path: Path) -> None:
     code = main(["nouernet", "--out", str(tmp_path), "--per-page", "0"])
     assert code == 2
