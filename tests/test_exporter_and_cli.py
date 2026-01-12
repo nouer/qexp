@@ -123,6 +123,91 @@ def test_cli_export_error_returns_1_and_records_state(tmp_path: Path) -> None:
 
 
 @responses.activate
+def test_cli_single_item_by_id_success(tmp_path: Path) -> None:
+    # get_item
+    responses.get(
+        "https://qiita.com/api/v2/items/790e1b3b07ea9545e436",
+        json={
+            "id": "790e1b3b07ea9545e436",
+            "title": "t",
+            "url": "https://qiita.com/nouernet/items/790e1b3b07ea9545e436",
+            "body": "",
+            "created_at": "c",
+            "updated_at": "u",
+        },
+        status=200,
+    )
+    # Markdown (.md)
+    responses.get(
+        "https://qiita.com/nouernet/items/790e1b3b07ea9545e436.md",
+        body="text\n",
+        status=200,
+    )
+
+    code = main(
+        [
+            "nouernet",
+            "--out",
+            str(tmp_path),
+            "--item-id",
+            "790e1b3b07ea9545e436",
+        ]
+    )
+    assert code == 0
+    items = load_json(tmp_path / "nouernet" / "items.json")
+    assert isinstance(items, list) and items[0]["id"] == "790e1b3b07ea9545e436"
+
+
+@responses.activate
+def test_cli_single_item_user_mismatch_returns_2(tmp_path: Path) -> None:
+    responses.get(
+        "https://qiita.com/api/v2/items/1",
+        json={
+            "id": "1",
+            "title": "t",
+            "url": "https://qiita.com/other/items/1",
+            "body": "",
+            "created_at": "c",
+            "updated_at": "u",
+        },
+        status=200,
+    )
+    code = main(["nouernet", "--out", str(tmp_path), "--item-id", "1"])
+    assert code == 2
+
+
+@responses.activate
+def test_cli_single_item_resume_uses_existing_items_json(tmp_path: Path) -> None:
+    user_root = tmp_path / "nouernet"
+    user_root.mkdir(parents=True, exist_ok=True)
+    (user_root / "items.json").write_text(
+        '[{"id":"1","title":"t","url":"https://qiita.com/nouernet/items/1","created_at":"","updated_at":""}]\n',
+        encoding="utf-8",
+    )
+    (user_root / "state.json").write_text(
+        '{"version":1,"user_id":"nouernet","items":{}}\n',
+        encoding="utf-8",
+    )
+
+    # resume時は items.json を使うので get_item は呼ばれない。Markdown取得だけモック。
+    responses.get("https://qiita.com/nouernet/items/1.md", body="text\n", status=200)
+
+    code = main(["nouernet", "--out", str(tmp_path), "--item-id", "1", "--resume", "--overwrite"])
+    assert code == 0
+
+
+@responses.activate
+def test_cli_single_item_resume_invalid_items_json_returns_2(tmp_path: Path) -> None:
+    user_root = tmp_path / "nouernet"
+    user_root.mkdir(parents=True, exist_ok=True)
+    (user_root / "items.json").write_text('{"bad":true}\n', encoding="utf-8")
+    (user_root / "state.json").write_text('{"version":1,"user_id":"nouernet","items":{}}\n', encoding="utf-8")
+
+    code = main(["nouernet", "--out", str(tmp_path), "--item-id", "1", "--resume"])
+    assert code == 2
+
+
+@responses.activate
 def test_cli_resume_invalid_items_json_returns_2(tmp_path: Path) -> None:
     user_root = tmp_path / "nouernet"
     user_root.mkdir(parents=True, exist_ok=True)

@@ -157,9 +157,13 @@ API制限や仕様差異がある場合に備え、実装は取得方式を差�
 #### コマンド例
 - `qiita-backup nouernet --out ./backups --resume`
 
+#### 単一記事エクスポート（記事ID指定）
+- `qiita-backup nouernet --item-id 790e1b3b07ea9545e436 --out ./backups --resume`
+
 #### オプション案
 - `--out PATH`
 - `--resume / --no-resume`
+- `--item-id <item_id>`
 - `--per-page N`
 - `--timeout SEC`
 - `--retry N`

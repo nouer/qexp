@@ -48,9 +48,17 @@
 qiita-backup nouernet --out ./backups --resume
 ```
 
+#### 単一記事エクスポート（記事ID指定）
+記事IDを渡して、1件だけエクスポートできます。
+
+```bash
+qiita-backup nouernet --item-id 790e1b3b07ea9545e436 --out ./backups --resume
+```
+
 想定オプション（抜粋）:
 - `--out PATH`
 - `--resume / --no-resume`
+- `--item-id <item_id>`
 - `--per-page N`
 - `--timeout SEC`
 - `--retry N`
