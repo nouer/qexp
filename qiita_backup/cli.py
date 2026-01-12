@@ -1,0 +1,133 @@
+"""
+CLIエントリポイント。
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+from typing import Any
+
+from qiita_backup.errors import ExportError, QiitaApiError, StateError
+from qiita_backup.exporter import export_item
+from qiita_backup.index_writer import write_articles_index
+from qiita_backup.qiita_client import QiitaClient
+from qiita_backup.state_store import StatePaths, atomic_write_json, ensure_initial_state, load_json
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """
+    argparseのパーサを構築する。
+    """
+    parser = argparse.ArgumentParser(prog="qiita-backup")
+    parser.add_argument("user_id", help="QiitaユーザID（例: nouernet）")
+    parser.add_argument("--out", default=".", help="出力先ディレクトリ（デフォルト: カレント）")
+    parser.add_argument("--resume", action="store_true", help="途中状態から再開する")
+    parser.add_argument("--no-resume", action="store_true", help="再開せず新規に開始する")
+    parser.add_argument("--per-page", type=int, default=100, help="APIの1ページ取得件数")
+    parser.add_argument("--timeout", type=float, default=20.0, help="HTTPタイムアウト秒")
+    parser.add_argument("--sleep", type=float, default=0.0, help="リクエスト間スリープ秒（レート抑制）")
+    parser.add_argument("--overwrite", action="store_true", help="既存成果物を上書きする")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """
+    CLI本体。
+
+    Returns:
+        終了コード（0: 成功、1: 一部失敗、2: 致命的エラー）。
+    """
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    user_id = str(args.user_id)
+    out_dir = Path(args.out).expanduser().resolve()
+    user_root = out_dir / user_id
+    paths = StatePaths(user_root_dir=user_root)
+
+    resume = bool(args.resume) and not bool(args.no_resume)
+    client = QiitaClient(timeout_seconds=float(args.timeout), sleep_seconds=float(args.sleep))
+
+    user_root.mkdir(parents=True, exist_ok=True)
+
+    try:
+        items = _load_or_fetch_items(
+            client,
+            paths,
+            user_id,
+            per_page=int(args.per_page),
+            resume=resume,
+        )
+        state = _load_or_init_state(paths, user_id, resume=resume)
+    except (QiitaApiError, StateError, ValueError) as exc:
+        print(f"致命的エラー: {exc}")
+        return 2
+
+    failures = 0
+    for item in items:
+        item_id = str(item.get("id", ""))
+        item_state = state.get("items", {}).get(item_id, {})
+        if bool(item_state.get("exported", False)):
+            continue
+
+        try:
+            state = export_item(
+                client,
+                user_root,
+                item,
+                state,
+                overwrite=bool(args.overwrite),
+            )
+        except ExportError as exc:
+            failures += 1
+            print(f"失敗: {exc}")
+            # export_item内でstate更新済みの想定だが、念のため保存する
+            atomic_write_json(paths.state_json, state)
+
+    write_articles_index(paths.articles_md, user_id=user_id, items=items, state=state)
+    return 0 if failures == 0 else 1
+
+
+def _load_or_fetch_items(
+    client: QiitaClient,
+    paths: StatePaths,
+    user_id: str,
+    *,
+    per_page: int,
+    resume: bool,
+) -> list[dict[str, Any]]:
+    if resume and paths.items_json.exists():
+        raw = load_json(paths.items_json)
+        if not isinstance(raw, list):
+            raise StateError("items.json must be a list.")
+        return [dict(x) for x in raw]
+
+    items = client.list_user_items(user_id, per_page=per_page)
+    minimal: list[dict[str, Any]] = []
+    for item in items:
+        minimal.append(
+            {
+                "id": item.item_id,
+                "title": item.title,
+                "url": item.url,
+                "created_at": item.created_at,
+                "updated_at": item.updated_at,
+            }
+        )
+
+    atomic_write_json(paths.items_json, minimal)
+    return minimal
+
+
+def _load_or_init_state(paths: StatePaths, user_id: str, *, resume: bool) -> dict[str, Any]:
+    if resume and paths.state_json.exists():
+        raw = load_json(paths.state_json)
+        if not isinstance(raw, dict):
+            raise StateError("state.json must be an object.")
+        return dict(raw)
+
+    state = ensure_initial_state(user_id)
+    atomic_write_json(paths.state_json, state)
+    return state
+

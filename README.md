@@ -70,6 +70,29 @@ qiita-backup nouernet --out ./backups --resume
 
 ---
 
+### セットアップ（開発用）
+この環境はPEP 668の制約により、システムPythonへ直接 `pip install` できない場合があります。  
+その場合は `venv` を使ってください。
+
+```bash
+sudo apt-get update -y
+sudo apt-get install -y python3-pip python3-venv
+
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -U pip
+python -m pip install -e '.[dev]'
+pytest
+```
+
+### ドキュメント生成（pdoc）
+```bash
+. .venv/bin/activate
+pdoc -o docs/api qiita_backup
+```
+
+---
+
 ### 設計書
 詳細は以下を参照してください。
 - `docs/qiita-backup-cli-basic-design.md`

@@ -1,0 +1,209 @@
+from pathlib import Path
+
+import responses
+
+from qiita_backup.cli import main
+from qiita_backup.exporter import _decide_image_path, _guess_ext_from_url_or_default, export_item
+from qiita_backup.state_store import load_json
+
+
+@responses.activate
+def test_cli_end_to_end_minimal(tmp_path: Path) -> None:
+    """
+    items.json作成→各記事の.md取得→画像DL→article.md保存→state更新→articles.md生成まで。
+    """
+    # API: list_user_items
+    responses.get(
+        "https://qiita.com/api/v2/users/nouernet/items",
+        json=[
+            {
+                "id": "790e1b3b07ea9545e436",
+                "title": "t",
+                "url": "https://qiita.com/nouernet/items/790e1b3b07ea9545e436",
+                "body": "",
+                "created_at": "c",
+                "updated_at": "u",
+            }
+        ],
+        match=[responses.matchers.query_param_matcher({"page": "1", "per_page": "100"})],
+        status=200,
+    )
+    responses.get(
+        "https://qiita.com/api/v2/users/nouernet/items",
+        json=[],
+        match=[responses.matchers.query_param_matcher({"page": "2", "per_page": "100"})],
+        status=200,
+    )
+
+    # Markdown (.md)
+    responses.get(
+        "https://qiita.com/nouernet/items/790e1b3b07ea9545e436.md",
+        body="![a](https://example.com/a.png)\n",
+        status=200,
+    )
+
+    # Image
+    responses.get("https://example.com/a.png", body=b"\x89PNG\r\n", status=200)
+
+    code = main(["nouernet", "--out", str(tmp_path)])
+    assert code == 0
+
+    user_root = tmp_path / "nouernet"
+    items = load_json(user_root / "items.json")
+    assert isinstance(items, list) and items[0]["id"] == "790e1b3b07ea9545e436"
+
+    state = load_json(user_root / "state.json")
+    assert state["items"]["790e1b3b07ea9545e436"]["exported"] is True
+
+    # URLがローカル相対に書き換わっている
+    article_dir = user_root / "790e1b3b07ea9545e436_t"
+    md = (article_dir / "article.md").read_text(encoding="utf-8")
+    assert "images/a.png" in md
+
+    # インデックス生成
+    index = (user_root / "articles.md").read_text(encoding="utf-8")
+    assert "nouernet の記事一覧" in index
+
+
+@responses.activate
+def test_cli_resume_uses_existing_items_json(tmp_path: Path) -> None:
+    # 先に items.json を作っておく（resume時はAPIを呼ばない想定）
+    user_root = tmp_path / "nouernet"
+    user_root.mkdir(parents=True, exist_ok=True)
+    (user_root / "items.json").write_text(
+        '[{"id":"1","title":"t","url":"https://qiita.com/nouernet/items/1","created_at":"","updated_at":""}]\n',
+        encoding="utf-8",
+    )
+    (user_root / "state.json").write_text('{"version":1,"user_id":"nouernet","items":{"1":{"exported":true,"title":"t","url":"u","markdown_file":"1/article.md"}}}\n', encoding="utf-8")
+    (user_root / "articles.md").write_text("", encoding="utf-8")
+
+    code = main(["nouernet", "--out", str(tmp_path), "--resume"])
+    assert code == 0
+    index = (user_root / "articles.md").read_text(encoding="utf-8")
+    assert "t" in index
+
+
+@responses.activate
+def test_cli_fatal_error_returns_2(tmp_path: Path) -> None:
+    code = main(["nouernet", "--out", str(tmp_path), "--per-page", "0"])
+    assert code == 2
+
+
+@responses.activate
+def test_cli_export_error_returns_1_and_records_state(tmp_path: Path) -> None:
+    responses.get(
+        "https://qiita.com/api/v2/users/nouernet/items",
+        json=[
+            {
+                "id": "1",
+                "title": "t",
+                "url": "https://qiita.com/nouernet/items/1",
+                "body": "",
+                "created_at": "c",
+                "updated_at": "u",
+            }
+        ],
+        match=[responses.matchers.query_param_matcher({"page": "1", "per_page": "100"})],
+        status=200,
+    )
+    responses.get(
+        "https://qiita.com/api/v2/users/nouernet/items",
+        json=[],
+        match=[responses.matchers.query_param_matcher({"page": "2", "per_page": "100"})],
+        status=200,
+    )
+    responses.get("https://qiita.com/nouernet/items/1.md", body="nope", status=404)
+
+    code = main(["nouernet", "--out", str(tmp_path)])
+    assert code == 1
+
+    state = load_json(tmp_path / "nouernet" / "state.json")
+    assert state["items"]["1"]["exported"] is False
+    assert "last_error" in state["items"]["1"]
+
+
+@responses.activate
+def test_cli_resume_invalid_items_json_returns_2(tmp_path: Path) -> None:
+    user_root = tmp_path / "nouernet"
+    user_root.mkdir(parents=True, exist_ok=True)
+    (user_root / "items.json").write_text('{"bad":true}\n', encoding="utf-8")
+    code = main(["nouernet", "--out", str(tmp_path), "--resume"])
+    assert code == 2
+
+
+@responses.activate
+def test_cli_resume_invalid_state_json_returns_2(tmp_path: Path) -> None:
+    user_root = tmp_path / "nouernet"
+    user_root.mkdir(parents=True, exist_ok=True)
+    (user_root / "items.json").write_text("[]\n", encoding="utf-8")
+    (user_root / "state.json").write_text("[]\n", encoding="utf-8")
+    code = main(["nouernet", "--out", str(tmp_path), "--resume"])
+    assert code == 2
+
+
+def test_export_item_existing_dir_marks_exported(tmp_path: Path) -> None:
+    class StubClient:
+        def download_markdown(self, _url: str) -> str:
+            raise AssertionError("should not be called")
+
+    user_root = tmp_path / "nouernet"
+    user_root.mkdir(parents=True, exist_ok=True)
+    article_dir = user_root / "1_t"
+    article_dir.mkdir(parents=True, exist_ok=True)
+    (article_dir / "article.md").write_text("x", encoding="utf-8")
+
+    state: dict[str, object] = {"items": {}}
+    out = export_item(
+        StubClient(),  # type: ignore[arg-type]
+        user_root,
+        {"id": "1", "title": "t", "url": "u"},
+        state,  # type: ignore[arg-type]
+        overwrite=False,
+    )
+    assert out["items"]["1"]["exported"] is True  # type: ignore[index]
+
+
+@responses.activate
+def test_export_item_image_download_failure_records_status(tmp_path: Path) -> None:
+    from qiita_backup.qiita_client import QiitaClient
+
+    user_root = tmp_path / "nouernet"
+    user_root.mkdir(parents=True, exist_ok=True)
+    state: dict[str, object] = {"items": {}}
+
+    client = QiitaClient()
+    responses.get("https://qiita.com/nouernet/items/1.md", body="![a](https://example.com/a.png)\n", status=200)
+    responses.get("https://example.com/a.png", body="nope", status=404)
+
+    out = export_item(
+        client,
+        user_root,
+        {"id": "1", "title": "t", "url": "https://qiita.com/nouernet/items/1"},
+        state,  # type: ignore[arg-type]
+        overwrite=True,
+    )
+    images = out["items"]["1"]["images"]  # type: ignore[index]
+    assert images[0]["status"].startswith("failed:")  # type: ignore[index]
+
+
+def test_exporter_helpers_decide_path_and_guess_ext(tmp_path: Path) -> None:
+    images_dir = tmp_path / "images"
+    images_dir.mkdir(parents=True, exist_ok=True)
+
+    # .jpegは.jpgへ
+    assert _guess_ext_from_url_or_default("https://example.com/a.jpeg") == ".jpg"
+    # 拡張子無しは.bin
+    assert _guess_ext_from_url_or_default("https://example.com/a") == ".bin"
+
+    rel1, abs1 = _decide_image_path(images_dir, "https://example.com/a.png")
+    assert rel1 == "images/a.png"
+    abs1.write_bytes(b"x")
+
+    # 衝突時は連番
+    rel2, _abs2 = _decide_image_path(images_dir, "https://example.com/a.png")
+    assert rel2 == "images/a_2.png"
+
+    # ファイル名が無いURLでもハッシュで決まる
+    rel3, _abs3 = _decide_image_path(images_dir, "https://example.com/")
+    assert rel3.startswith("images/")
+
