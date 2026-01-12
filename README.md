@@ -1,0 +1,76 @@
+### Qiitaユーザ記事バックアップCLI
+
+指定したQiitaユーザの記事を取得し、記事Markdownと記事内の画像をローカルへバックアップする **CLIツール**です。  
+途中で停止・異常終了しても、進捗を記録して **再開**できる設計です。
+
+参照（記事リストのイメージ）: [QiitaユーザのItemsページ](https://qiita.com/nouernet#items)
+
+---
+
+### できること（設計）
+- **ユーザの記事一覧をページング込みで取得**してスナップショット（`items.json`）として保存
+- 記事ごとにディレクトリを作成し、以下を保存
+  - 記事Markdown（画像URLはローカル相対パスへ書き換え）
+  - 画像ファイル（記事ディレクトリ配下の `images/`）
+- **途中停止・異常終了から再開**（`state.json` に記事単位の完了状態を記録）
+- 最後に、記事一覧のMarkdown（`articles.md`）を生成
+
+---
+
+### 出力ディレクトリ構造（設計）
+`--out`（デフォルト: カレント）配下に、まずユーザ名ディレクトリを作成します。
+
+```text
+<out>/
+  <user_id>/
+    state.json
+    items.json
+    articles.md
+    <item_id>_<slug>/
+      article.md
+      meta.json
+      images/
+        ...
+```
+
+---
+
+### 再開仕様（設計）
+- `items.json` に記事一覧（対象集合）を固定し、`state.json` に記事ごとの進捗（export済みフラグ等）を保存します。
+- 途中で停止しても、未完了の記事のみ再処理できる前提です。
+
+---
+
+### 使い方（予定）
+実装後は、次のような形を想定しています。
+
+```bash
+qiita-backup nouernet --out ./backups --resume
+```
+
+想定オプション（抜粋）:
+- `--out PATH`
+- `--resume / --no-resume`
+- `--per-page N`
+- `--timeout SEC`
+- `--retry N`
+- `--sleep SEC`
+- `--log-level INFO|DEBUG`
+- `--overwrite`
+
+---
+
+### 開発（予定）
+#### テスト
+- `pytest` + `pytest-cov`
+- **カバレッジ100%**を必須化（`--cov-fail-under=100`）
+
+#### ドキュメント
+- Docstringから `pdoc` 等で自動生成する想定
+
+---
+
+### 設計書
+詳細は以下を参照してください。
+- `docs/qiita-backup-cli-basic-design.md`
+
