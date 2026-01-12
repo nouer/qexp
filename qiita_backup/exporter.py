@@ -69,7 +69,7 @@ def export_item(
         # 既存がある場合は、最低限stateだけ整合させてスキップ可能にする。
         # 完成済み（article.mdが存在）なら exported=true と見なす。
         exported = article_md.exists()
-        return mark_item_status(
+        state = mark_item_status(
             state,
             item_id,
             title=title,
@@ -78,6 +78,9 @@ def export_item(
             article_dir=article_dir_name,
             markdown_file=str(Path(article_dir_name) / "article.md"),
         )
+        # ここでstateを永続化しないと、articles.md上で未エクスポートが残り続ける。
+        atomic_write_json(user_root_dir / "state.json", state)
+        return state
 
     article_dir.mkdir(parents=True, exist_ok=True)
     images_dir.mkdir(parents=True, exist_ok=True)

@@ -297,6 +297,29 @@ def test_cli_progress_for_multiple_items_ng(tmp_path: Path) -> None:
     assert code == 1
 
 
+def test_cli_verify_and_fix(tmp_path: Path) -> None:
+    # verify: exported=false かつ markdownがある -> 要対応で exit 1
+    user_root = tmp_path / "nouernet"
+    user_root.mkdir(parents=True, exist_ok=True)
+    (user_root / "items.json").write_text(
+        '[{"id":"1","title":"t","url":"u","created_at":"","updated_at":""}]\n',
+        encoding="utf-8",
+    )
+    (user_root / "state.json").write_text(
+        '{"version":1,"user_id":"nouernet","items":{"1":{"exported":false,"markdown_file":"1/article.md","title":"t","url":"u"}}}\n',
+        encoding="utf-8",
+    )
+    (user_root / "1").mkdir(parents=True, exist_ok=True)
+    (user_root / "1" / "article.md").write_text("x", encoding="utf-8")
+
+    code_verify = main(["nouernet", "--out", str(tmp_path), "--resume", "--verify"])
+    assert code_verify == 1
+
+    # fix: stateを修正して完了（ネットワーク無し）
+    code_fix = main(["nouernet", "--out", str(tmp_path), "--resume", "--fix"])
+    assert code_fix == 0
+
+
 def test_export_one_with_retry_retries_and_succeeds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # export_itemをモックして、1回失敗→2回目成功を再現する
     from qiita_backup import cli as mod
