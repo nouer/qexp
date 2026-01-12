@@ -8,4 +8,5 @@ htmlcov/
 dist/
 build/
 docs/api/
+backups/
 

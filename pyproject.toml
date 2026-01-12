@@ -25,6 +25,10 @@ dev = [
 [project.scripts]
 qiita-backup = "qiita_backup.cli:main"
 
+[tool.setuptools.packages.find]
+include = ["qiita_backup*"]
+exclude = ["backups*", "docs*", "tests*"]
+
 [tool.pytest.ini_options]
 addopts = "-q --cov=qiita_backup --cov-report=term-missing --cov-fail-under=100"
 testpaths = ["tests"]
